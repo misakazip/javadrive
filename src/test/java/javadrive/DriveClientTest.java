@@ -1,0 +1,142 @@
+package javadrive;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.google.api.client.http.GenericUrl;
+import com.google.api.client.http.LowLevelHttpRequest;
+import com.google.api.client.http.LowLevelHttpResponse;
+import com.google.api.client.testing.http.MockHttpTransport;
+import com.google.api.client.testing.http.MockLowLevelHttpRequest;
+import com.google.api.client.testing.http.MockLowLevelHttpResponse;
+import com.google.api.services.drive.Drive;
+import com.google.api.services.drive.model.File;
+import com.google.api.services.drive.model.FileList;
+import java.io.IOException;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Checks that path resolution leads to the right Drive API requests.
+ *
+ * <p>Nothing goes over the network: a fake HTTP layer poses as a My Drive with this layout:
+ * <pre>
+ * /            (id: ROOT)
+ * ├── docs/    (id: DOCS)
+ * │   └── b.txt (id: B)
+ * └── a.txt    (id: A)
+ * </pre>
+ */
+class DriveClientTest {
+    private static final String FOLDER = "application/vnd.google-apps.folder";
+    private static final Pattern QUERY = Pattern.compile("(?:name = '(.*)' and )?'(.*)' in parents and trashed = false");
+
+    private final List<File> entries = List.of(
+            entry("DOCS", "docs", FOLDER, "ROOT"),
+            entry("B", "b.txt", "text/plain", "DOCS"),
+            entry("A", "a.txt", "text/plain", "ROOT"));
+
+    /** URL and body of the last modifying request (POST / PATCH) that was sent. */
+    private GenericUrl writeUrl;
+    private File writeBody;
+
+    private final DriveClient drive = new DriveClient(
+            new Drive.Builder(new FakeDrive(), Auth.JSON, null).setApplicationName("test").build());
+
+    @Test
+    void listReturnsDirectChildren() throws IOException {
+        assertEquals(List.of("docs", "a.txt"), drive.list("/").stream().map(File::getName).toList());
+        assertEquals(List.of("b.txt"), drive.list("drive:/docs/").stream().map(File::getName).toList());
+        assertEquals(List.of("a.txt"), drive.list("/a.txt").stream().map(File::getName).toList());
+        assertThrows(CliException.class, () -> drive.list("/docs/none"));
+    }
+
+    @Test
+    void mkdirCreatesInsideParentFolder() throws IOException {
+        drive.mkdir("/docs/new");
+        assertEquals("new", writeBody.getName());
+        assertEquals(List.of("DOCS"), writeBody.getParents());
+        assertEquals(FOLDER, writeBody.getMimeType());
+
+        assertThrows(CliException.class, () -> drive.mkdir("/docs"), "existing path");
+        assertThrows(CliException.class, () -> drive.mkdir("/none/new"), "missing parent");
+    }
+
+    @Test
+    void moveIntoExistingFolderKeepsName() throws IOException {
+        drive.move("/a.txt", "/docs/");
+        assertEquals("/drive/v3/files/A", writeUrl.getRawPath());
+        assertEquals("DOCS", writeUrl.getFirst("addParents"));
+        assertEquals("ROOT", writeUrl.getFirst("removeParents"));
+        assertEquals("a.txt", writeBody.getName());
+    }
+
+    @Test
+    void moveToNewPathRenames() throws IOException {
+        drive.move("/a.txt", "/renamed.txt");
+        assertNull(writeUrl.getFirst("addParents"), "no parent swap within the same folder");
+        assertEquals("renamed.txt", writeBody.getName());
+
+        drive.move("/a.txt", "/docs/renamed.txt");
+        assertEquals("DOCS", writeUrl.getFirst("addParents"));
+        assertEquals("renamed.txt", writeBody.getName());
+    }
+
+    @Test
+    void rejectsConflictingDestinations() {
+        assertThrows(CliException.class, () -> drive.move("/a.txt", "/docs/b.txt"), "existing file");
+        assertThrows(CliException.class, () -> drive.move("/docs/b.txt", "/docs"), "same name inside the folder");
+        assertThrows(CliException.class, () -> drive.move("/a.txt", "/none/"), "missing folder");
+        assertThrows(CliException.class, () -> drive.copy("/docs", "/copy"), "copying a folder");
+    }
+
+    @Test
+    void trashRequiresRecursiveFlagForFolders() throws IOException {
+        drive.trash("/a.txt", false);
+        assertEquals("/drive/v3/files/A", writeUrl.getRawPath());
+        assertEquals(true, writeBody.getTrashed());
+
+        assertThrows(CliException.class, () -> drive.trash("/docs", false));
+        drive.trash("/docs", true);
+        assertEquals("/drive/v3/files/DOCS", writeUrl.getRawPath());
+    }
+
+    private static File entry(String id, String name, String mimeType, String parent) {
+        return new File().setId(id).setName(name).setMimeType(mimeType).setParents(List.of(parent));
+    }
+
+    /** An HTTP layer that mimics just the part of the Drive API that DriveClient uses. */
+    private final class FakeDrive extends MockHttpTransport {
+        @Override
+        public LowLevelHttpRequest buildRequest(String method, String url) {
+            return new MockLowLevelHttpRequest(url) {
+                @Override
+                public LowLevelHttpResponse execute() throws IOException {
+                    return new MockLowLevelHttpResponse()
+                            .setContentType("application/json")
+                            .setContent(respond(method, new GenericUrl(url), getContentAsString()));
+                }
+            };
+        }
+
+        private String respond(String method, GenericUrl url, String body) throws IOException {
+            if (!method.equals("GET")) {
+                writeUrl = url;
+                writeBody = Auth.JSON.fromString(body, File.class);
+                return "{}";
+            }
+            if (url.getRawPath().endsWith("/files/root")) {
+                return Auth.JSON.toString(new File().setId("ROOT").setMimeType(FOLDER));
+            }
+            Matcher q = QUERY.matcher((String) url.getFirst("q"));
+            if (!q.matches()) throw new AssertionError("unexpected query: " + url.getFirst("q"));
+            return Auth.JSON.toString(new FileList().setFiles(entries.stream()
+                    .filter(e -> e.getParents().contains(q.group(2)))
+                    .filter(e -> q.group(1) == null || e.getName().equals(q.group(1)))
+                    .toList()));
+        }
+    }
+}
