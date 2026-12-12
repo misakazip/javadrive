@@ -81,6 +81,10 @@
                   <mainClass>javadrive.Main</mainClass>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <!-- Several dependencies ship a NOTICE file under the same name; keep all of them, merged into one. -->
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer">
+                  <projectName>javadrive</projectName>
+                </transformer>
               </transformers>
               <filters>
                 <!-- Signatures and module-info of the dependencies are invalid in the bundled jar, so strip them. -->
@@ -93,6 +97,25 @@
                     <exclude>META-INF/MANIFEST.MF</exclude>
                     <exclude>META-INF/versions/*/module-info.class</exclude>
                     <exclude>module-info.class</exclude>
+                    <!-- A build report of the Apache libraries, of no use in the bundled jar. -->
+                    <exclude>META-INF/DEPENDENCIES</exclude>
+                  </excludes>
+                </filter>
+                <!--
+                  The Apache License 2.0 text comes with several dependencies under the same file name.
+                  One copy (Guava's META-INF/LICENSE) is enough. Dropping the copies named LICENSE.txt
+                  also keeps them from replacing the different license of checker-qual, which uses that name.
+                -->
+                <filter>
+                  <artifact>org.apache.httpcomponents:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/LICENSE</exclude>
+                  </excludes>
+                </filter>
+                <filter>
+                  <artifact>commons-*:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/LICENSE.txt</exclude>
                   </excludes>
                 </filter>
               </filters>
