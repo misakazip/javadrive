@@ -1,89 +1,143 @@
 # javadrive
 
-個人の Google Drive を、Linux のコマンドと同じ感覚で管理する CLI。
+Utility for working with files and folders stored on your personal Google Drive.
 
-## ビルド
+[日本語](README.ja.md)
 
-JDK 21 以上と Maven が必要です (`sudo apt install maven`)。
+Note: javadrive is not a Google product.
+
+## Intro
+
+javadrive makes it easy to work with the files on Google Drive from a terminal, with commands
+that behave like their Linux counterparts.
+
+javadrive supports the following commands:
+
+* auth: authorize javadrive to access your Google Drive
+* cp: upload, download, or copy within Google Drive
+* init: create a template configuration file
+* ls: list the contents of a folder on Google Drive
+* mkdir: create folders on Google Drive
+* mv: move or rename a file or folder on Google Drive
+* rm: move files and folders to the trash, or delete them permanently
+
+Run `javadrive <command> --help` for the options of a command.
+
+## Getting Started
+
+1. You must have a JDK (version 21 or later) and Maven installed. On Debian and Ubuntu:
+   `sudo apt install default-jdk maven`.
+2. Build javadrive: `mvn package`. This runs the tests and creates `target/javadrive`.
+3. Copy the executable to a directory in your `PATH`:
+   `install -m 755 target/javadrive ~/.local/bin/`.
+4. In the [Google Cloud Console](https://console.cloud.google.com/), create a project, enable
+   the **Google Drive API**, and create an OAuth client ID of type **Desktop app** under
+   "APIs & Services > Credentials". If the OAuth consent screen is in "Testing", add your own
+   account as a test user.
+5. Run `javadrive init` to create a template `~/.javadrive/config`, then fill in the client ID
+   and client secret from the previous step.
+6. Authorize javadrive to access your Google Drive files: run `javadrive auth`, open the URL it
+   prints in a browser, and log in.
+
+### The executable
+
+`target/javadrive` is a single file that contains all of its dependencies. It only needs
+Java 21 or later to run, so it can be copied to any machine.
+
+* Linux and macOS: run it directly, as in `javadrive ls`.
+* Windows: run `java -jar javadrive ls`. This form works on every OS.
+
+The `javadrive` artifact built by GitHub Actions is the same file. Artifacts are delivered as a
+zip, which drops the executable bit; run `chmod +x javadrive` after unpacking to run it directly.
+
+### Authorizing from a remote machine
+
+The URL that `javadrive auth` prints can be opened in a browser on any machine.
+
+* If the browser is on the **same machine**, the login completes on its own.
+* If the browser is on **another machine** (for example when javadrive runs over SSH), the
+  browser ends on a "This site can't be reached" page. Copy the URL from the address bar, which
+  looks like `http://127.0.0.1:.../?code=...`, or just its `code` value, paste it into the
+  terminal, and press Enter.
+
+## Usage
+
+Paths on Google Drive are absolute, with My Drive as `/`.
+
+Commands print nothing when they succeed. The exit status is 1 when a command fails and 2 when
+its arguments are wrong. Existing files are never overwritten.
+
+### Listing files and folders
 
 ```sh
-mvn package                                      # テストを実行し、target/javadrive を作る
-install -m 755 target/javadrive ~/.local/bin/    # PATH の通った場所に置く
+javadrive ls /Documents
+javadrive ls -l /Documents      # also show size and modification time (UTC)
 ```
 
-`target/javadrive` は依存ライブラリをすべて含む単体の実行ファイルです。実行には Java 21 以上だけが必要で、
-コピーするだけで動きます。
-
-- Linux / macOS: `javadrive ls` のように直接実行できます。
-- Windows: `java -jar javadrive ls` で実行します (この形はどの OS でも使えます)。
-
-GitHub Actions の成果物 (`javadrive`) も同じファイルです。成果物は zip で配布される都合で実行権限が外れるので、
-直接実行する場合は展開後に `chmod +x javadrive` してください。
-
-## 初期設定
-
-1. [Google Cloud Console](https://console.cloud.google.com/) でプロジェクトを作り、**Google Drive API** を有効にする。
-2. 「API とサービス → 認証情報」で、種類が **デスクトップ アプリ** の OAuth クライアント ID を作成する。
-   (OAuth 同意画面が「テスト中」の場合は、自分のアカウントをテストユーザーに追加する)
-3. `javadrive init` を実行し、`~/.javadrive/config` にクライアント ID とシークレットを記入する。
-4. `javadrive auth` を実行し、表示された URL をブラウザで開いてログインする。
-
-### リモート (SSH 先) での認証
-
-`javadrive auth` が表示する URL は、どの PC のブラウザで開いても構いません。
-
-- **同じ PC のブラウザ**でログインした場合は、そのまま自動で完了します。
-- **別の PC のブラウザ**でログインした場合は、最後に「このサイトにアクセスできません」(This site can't be reached) と表示されます。
-  そのときアドレスバーにある `http://127.0.0.1:.../?code=...` という URL (またはその `code` の値) を、
-  ターミナルに貼り付けて Enter を押してください。
-
-## 使い方
-
-パスはマイドライブを `/` とする絶対パスです。
+### Creating folders
 
 ```sh
-javadrive ls -l /Documents
 javadrive mkdir /Documents/2026
-javadrive mv /Documents/a.txt /Documents/2026/     # 移動
-javadrive mv /Documents/a.txt /Documents/b.txt     # 名前変更
-javadrive rm /Documents/b.txt                      # ゴミ箱へ移動 (フォルダには -r)
-javadrive rm -f /Documents/b.txt                   # ゴミ箱を経由せず完全に削除 (復元不可)
-
-# cp は Drive 側のパスに drive: を付ける (scp と同じ要領)
-javadrive cp report.pdf drive:/Documents/          # アップロード
-javadrive cp drive:/Documents/report.pdf .         # ダウンロード
-javadrive cp drive:/a.txt drive:/backup/           # Drive 内でコピー
-javadrive cp -r photos drive:/backup/              # フォルダごと (-r はどの向きでも使える)
 ```
 
-- 成功時は何も表示しません。失敗時は終了コード 1 (引数の誤りは 2) を返します。
-- `rm` は完全な削除ではなくゴミ箱への移動です (30 日以内なら Drive の画面から復元可能)。`rm -f` は完全に削除し、復元できません。
-- 既存のファイルは上書きしません。
+### Moving and renaming
 
-## 保存されるファイル
+```sh
+javadrive mv /Documents/a.txt /Documents/2026/     # move
+javadrive mv /Documents/a.txt /Documents/b.txt     # rename
+```
 
-| パス | 内容 |
+### Uploads, downloads and copies
+
+`cp` works in all three directions. Prefix paths on Google Drive with `drive:` to tell them from
+local paths, as with `scp`.
+
+```sh
+javadrive cp report.pdf drive:/Documents/          # upload
+javadrive cp drive:/Documents/report.pdf .         # download
+javadrive cp drive:/a.txt drive:/backup/           # copy within Google Drive
+javadrive cp -r photos drive:/backup/              # a folder with its contents
+```
+
+`-r` works in every direction. An existing folder is never merged into: if the destination
+already has an entry of the same name, `cp` fails.
+
+### Removing files and folders
+
+```sh
+javadrive rm /Documents/b.txt       # move to the trash
+javadrive rm -r /Documents/2026     # folders need -r
+javadrive rm -f /Documents/b.txt    # delete permanently
+```
+
+`rm` moves entries to the trash, from where they can be restored in the Google Drive UI within
+30 days. With `-f` they are deleted right away and cannot be restored.
+
+## Files
+
+| Path | Contents |
 | --- | --- |
-| `~/.javadrive/config` | OAuth クライアントの ID とシークレット (自分で編集) |
-| `~/.javadrive/tokens/` | `javadrive auth` が保存するトークン |
+| `~/.javadrive/config` | OAuth client ID and client secret (edited by you) |
+| `~/.javadrive/tokens/` | Token stored by `javadrive auth` |
 
-Linux / macOS では、どちらも本人だけが読める権限で作成されます。
+On Linux and macOS, both are created so that only you can read them.
 
-## 構成
+## Limitations
 
-| ファイル | 役割 |
+* Google Docs, Sheets and other Google documents cannot be downloaded (exporting is not
+  supported). `cp -r` skips them with a warning.
+* `cp -r` skips symbolic links when uploading, with a warning.
+* When a folder has several entries of the same name, the first one is used.
+
+## Source
+
+| File | Role |
 | --- | --- |
-| `Main.java` | サブコマンドの定義 ([picocli](https://picocli.info/)) |
-| `Config.java` | `~/.javadrive/config` の作成と読み込み |
-| `Auth.java` | OAuth 2.0 の認証とトークンの保存 |
-| `DriveClient.java` | パスを ID に解決し、Drive API ([公式クライアント](https://github.com/googleapis/google-api-java-client-services)) を呼ぶ |
+| `Main.java` | Definition of the commands ([picocli](https://picocli.info/)) |
+| `Config.java` | Creates and reads `~/.javadrive/config` |
+| `Auth.java` | OAuth 2.0 login and token storage |
+| `DriveClient.java` | Resolves paths to IDs and calls the Drive API ([official client](https://github.com/googleapis/google-api-java-client-services)) |
 
-## 制限
-
-- Google ドキュメント / スプレッドシートなどはダウンロードできません (エクスポート未対応)。
-- `cp -r` でのダウンロードでは、Google ドキュメント類を警告を出して飛ばします。アップロードではシンボリックリンクを飛ばします。
-- 同じフォルダに同名のエントリが複数ある場合は、最初の 1 件を対象にします。
-
-## ライセンス
+## License
 
 [MIT License](LICENSE)
