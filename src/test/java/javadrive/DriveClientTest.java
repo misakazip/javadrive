@@ -1,6 +1,7 @@
 package javadrive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -13,6 +14,7 @@ import com.google.api.client.testing.http.MockLowLevelHttpResponse;
 import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -53,6 +55,9 @@ class DriveClientTest {
     /** URL and body of the last of them. */
     private GenericUrl writeUrl;
     private File writeBody;
+
+    /** The content of every file: what downloads return, replaced by the content of the last upload. */
+    private byte[] media = "content".getBytes();
 
     private final DriveClient drive = new DriveClient(
             new Drive.Builder(new FakeDrive(), Auth.JSON, null).setApplicationName("test").build());
@@ -128,9 +133,9 @@ class DriveClientTest {
     @Test
     void recursiveUploadRecreatesDirectories(@TempDir Path tmp) throws IOException {
         Files.createDirectories(tmp.resolve("top/sub"));
-        assertThrows(CliException.class, () -> drive.upload(tmp.resolve("top"), "drive:/docs/", false));
+        assertThrows(CliException.class, () -> drive.upload(tmp.resolve("top"), "drive:/docs/", false, null));
 
-        drive.upload(tmp.resolve("top"), "drive:/docs/", true);
+        drive.upload(tmp.resolve("top"), "drive:/docs/", true, null);
         assertEquals(List.of("POST /drive/v3/files", "POST /drive/v3/files"), writes);
         assertEquals("sub", writeBody.getName());
         assertEquals(List.of("NEW1"), writeBody.getParents(), "created inside the uploaded top folder");
@@ -138,11 +143,33 @@ class DriveClientTest {
 
     @Test
     void recursiveDownloadRecreatesFolders(@TempDir Path tmp) throws IOException {
-        assertThrows(CliException.class, () -> drive.download("drive:/docs", tmp, false));
+        assertThrows(CliException.class, () -> drive.download("drive:/docs", tmp, false, null));
 
-        drive.download("drive:/docs", tmp, true);
+        drive.download("drive:/docs", tmp, true, null);
         assertEquals("content", Files.readString(tmp.resolve("docs/b.txt")));
-        assertThrows(FileAlreadyExistsException.class, () -> drive.download("drive:/docs", tmp, true), "never merges");
+        assertThrows(FileAlreadyExistsException.class, () -> drive.download("drive:/docs", tmp, true, null), "never merges");
+    }
+
+    @Test
+    void encryptedUploadIsMarkedAndDecryptedOnDownload(@TempDir Path tmp) throws IOException {
+        Crypto crypto = new Crypto("secret".toCharArray());
+        Path plain = Files.writeString(tmp.resolve("plain.txt"), "plain");
+        assertThrows(CliException.class, () -> drive.upload(plain, "drive:/docs/other.txt", false, crypto),
+                "a name in DEST without the suffix");
+
+        drive.upload(plain, "drive:/docs/", false, crypto);
+        assertEquals("plain.txt.enc", writeBody.getName());
+        assertFalse(new String(media).contains("plain"), "only ciphertext is sent");
+
+        entries.add(entry("E", "plain.txt.enc", "application/octet-stream", "DOCS"));
+        Path out = Files.createDirectory(tmp.resolve("out"));
+        drive.download("drive:/docs/plain.txt.enc", out, false, crypto);
+        assertEquals("plain", Files.readString(out.resolve("plain.txt")), "decrypted, under the name without the suffix");
+
+        Path failed = tmp.resolve("failed");
+        Crypto wrong = new Crypto("other".toCharArray());
+        assertThrows(CliException.class, () -> drive.download("drive:/docs/plain.txt.enc", failed, false, wrong));
+        assertFalse(Files.exists(failed), "no partial file is left behind");
     }
 
     @Test
@@ -174,9 +201,19 @@ class DriveClientTest {
             return new MockLowLevelHttpRequest(url) {
                 @Override
                 public LowLevelHttpResponse execute() throws IOException {
-                    return new MockLowLevelHttpResponse()
-                            .setContentType("application/json")
-                            .setContent(respond(method, new GenericUrl(url), getContentAsString()));
+                    MockLowLevelHttpResponse response = new MockLowLevelHttpResponse().setContentType("application/json");
+                    GenericUrl parsed = new GenericUrl(url);
+                    if ("media".equals(parsed.getFirst("alt"))) return response.setContent(media);
+                    // A file is uploaded in two steps: a POST with its metadata, answered with the
+                    // address to PUT the content to.
+                    if (method.equals("PUT")) {
+                        ByteArrayOutputStream content = new ByteArrayOutputStream();
+                        getStreamingContent().writeTo(content);
+                        media = content.toByteArray();
+                        return response.setContent("{}");
+                    }
+                    if (parsed.getRawPath().startsWith("/upload/")) response.addHeader("Location", "https://fake.invalid/content");
+                    return response.setContent(respond(method, parsed, getContentAsString()));
                 }
             };
         }
@@ -194,7 +231,6 @@ class DriveClientTest {
                 }
                 return Auth.JSON.toString(created);
             }
-            if ("media".equals(url.getFirst("alt"))) return "content";
             if (url.getRawPath().endsWith("/files/root")) {
                 return Auth.JSON.toString(new File().setId("ROOT").setMimeType(FOLDER));
             }

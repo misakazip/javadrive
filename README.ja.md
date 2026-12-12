@@ -13,7 +13,7 @@ javadrive を使うと、Google Drive 上のファイルを、Linux のコマン
 次のコマンドがあります。
 
 * auth: javadrive に Google Drive へのアクセスを許可する
-* cp: アップロード、ダウンロード、Google Drive 内でのコピー
+* cp: アップロード、ダウンロード、Google Drive 内でのコピー (暗号化もできる)
 * init: 設定ファイルのひな形を作る
 * ls: Google Drive 上のフォルダの中身を一覧する
 * mkdir: Google Drive 上にフォルダを作る
@@ -96,6 +96,26 @@ javadrive cp -r photos drive:/backup/              # フォルダごと
 `-r` はどの向きでも使えます。既存のフォルダへのマージはしません。宛先に同名のエントリがあると
 `cp` は失敗します。
 
+### 暗号化
+
+`-e` を付けると、`cp` はファイルを暗号化してからアップロードし、ダウンロード時に復号します。
+Google Drive には暗号文だけが保存されます。
+
+```sh
+javadrive cp -e secret.pdf drive:/backup/       # 暗号化してアップロード (secret.pdf.enc になる)
+javadrive cp -e drive:/backup/secret.pdf.enc .  # ダウンロードして復号 (secret.pdf になる)
+javadrive cp -re private drive:/backup/         # フォルダごと、中のファイルをすべて暗号化
+```
+
+鍵はパスフレーズから導出します。パスフレーズは環境変数 `JAVADRIVE_PASSPHRASE` から読み、設定されて
+いなければ端末で尋ねます。パスフレーズはどこにも保存しません。忘れると、誰にも復号できません。
+
+* 暗号化したファイルは、名前の末尾に `.enc` が付きます。ファイル名やフォルダ名そのものは暗号化しません。
+* `-e` を付けたダウンロードでは、`.enc` で終わるファイルを復号し、それ以外はそのままダウンロードします。
+  `-e` を付けなければ、`.enc` のファイルは暗号文のままダウンロードされます。
+* 中身は AES-256-GCM で暗号化するので、Google Drive 上で書き換えられたファイルは復号に失敗します。
+  形式は javadrive 独自のものです。
+
 ### ファイルとフォルダの削除
 
 ```sh
@@ -121,6 +141,7 @@ Linux / macOS では、どちらも本人だけが読める権限で作成され
 * Google ドキュメントやスプレッドシートなどはダウンロードできません (エクスポート未対応)。
   `cp -r` では警告を出して飛ばします。
 * `cp -r` でのアップロードでは、シンボリックリンクを警告を出して飛ばします。
+* 暗号化では、アップロードの間、ファイルごとに一時的なコピーを置く空き容量が必要です。
 * 同じフォルダに同名のエントリが複数ある場合は、最初の 1 件を対象にします。
 
 ## ソース
@@ -130,6 +151,7 @@ Linux / macOS では、どちらも本人だけが読める権限で作成され
 | `Main.java` | コマンドの定義 ([picocli](https://picocli.info/)) |
 | `Config.java` | `~/.javadrive/config` の作成と読み込み |
 | `Auth.java` | OAuth 2.0 のログインとトークンの保存 |
+| `Crypto.java` | ファイルの中身の暗号化と復号 |
 | `DriveClient.java` | パスを ID に解決し、Drive API ([公式クライアント](https://github.com/googleapis/google-api-java-client-services)) を呼ぶ |
 
 ## ライセンス

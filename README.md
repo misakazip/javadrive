@@ -14,7 +14,7 @@ that behave like their Linux counterparts.
 javadrive supports the following commands:
 
 * auth: authorize javadrive to access your Google Drive
-* cp: upload, download, or copy within Google Drive
+* cp: upload, download, or copy within Google Drive, optionally with encryption
 * init: create a template configuration file
 * ls: list the contents of a folder on Google Drive
 * mkdir: create folders on Google Drive
@@ -102,6 +102,28 @@ javadrive cp -r photos drive:/backup/              # a folder with its contents
 `-r` works in every direction. An existing folder is never merged into: if the destination
 already has an entry of the same name, `cp` fails.
 
+### Encryption
+
+With `-e`, `cp` encrypts files before uploading them, so that Google Drive only stores
+ciphertext, and decrypts them again when downloading.
+
+```sh
+javadrive cp -e secret.pdf drive:/backup/       # upload encrypted, as secret.pdf.enc
+javadrive cp -e drive:/backup/secret.pdf.enc .  # download and decrypt, as secret.pdf
+javadrive cp -re private drive:/backup/         # a folder, with every file in it encrypted
+```
+
+The key is derived from a passphrase, which is read from the environment variable
+`JAVADRIVE_PASSPHRASE`, or asked for on the terminal when the variable is not set. The
+passphrase is not stored anywhere: without it, the files cannot be decrypted by anyone.
+
+* Encrypted files are marked by `.enc` at the end of their name. File and folder names
+  themselves are not encrypted.
+* When downloading with `-e`, files ending in `.enc` are decrypted and all others are downloaded
+  as they are. Without `-e`, `.enc` files are downloaded as ciphertext.
+* The contents are encrypted with AES-256-GCM, so a file that was modified on Google Drive fails
+  to decrypt. The format is specific to javadrive.
+
 ### Removing files and folders
 
 ```sh
@@ -127,6 +149,7 @@ On Linux and macOS, both are created so that only you can read them.
 * Google Docs, Sheets and other Google documents cannot be downloaded (exporting is not
   supported). `cp -r` skips them with a warning.
 * `cp -r` skips symbolic links when uploading, with a warning.
+* Encrypting needs free space for a temporary copy of each file while it is uploaded.
 * When a folder has several entries of the same name, the first one is used.
 
 ## Source
@@ -136,6 +159,7 @@ On Linux and macOS, both are created so that only you can read them.
 | `Main.java` | Definition of the commands ([picocli](https://picocli.info/)) |
 | `Config.java` | Creates and reads `~/.javadrive/config` |
 | `Auth.java` | OAuth 2.0 login and token storage |
+| `Crypto.java` | Encryption and decryption of file contents |
 | `DriveClient.java` | Resolves paths to IDs and calls the Drive API ([official client](https://github.com/googleapis/google-api-java-client-services)) |
 
 ## License

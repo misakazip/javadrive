@@ -5,6 +5,7 @@ import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -90,22 +91,46 @@ final class DriveClient {
         else service.files().update(entry.getId(), new File().setTrashed(true)).execute();
     }
 
-    /** Uploads a local file, or with {@code recursive} a directory and everything below it. */
-    void upload(Path local, String dst, boolean recursive) throws IOException {
+    /**
+     * Uploads a local file, or with {@code recursive} a directory and everything below it.
+     *
+     * @param crypto encrypts every file and marks it with {@link Crypto#SUFFIX}; {@code null} uploads as is
+     */
+    void upload(Path local, String dst, boolean recursive, Crypto crypto) throws IOException {
         if (!Files.isDirectory(local) && !Files.isRegularFile(local)) {
             throw new CliException("no such file or directory: " + local);
         }
         requireRecursive(Files.isDirectory(local), recursive, local);
         // Normalize first, so that "." and "dir/" yield the directory's actual name.
         String name = local.toAbsolutePath().normalize().getFileName().toString();
-        uploadTree(local, destination(dst, name));
+        boolean encrypt = crypto != null && !Files.isDirectory(local);
+        Target target = destination(dst, encrypt ? name + Crypto.SUFFIX : name);
+        // Downloads recognize encrypted files by their name, so a name given in DEST must carry the suffix too.
+        if (encrypt && !target.name().endsWith(Crypto.SUFFIX)) {
+            throw new CliException("the name of an encrypted file must end in " + Crypto.SUFFIX + ": " + dst);
+        }
+        uploadTree(local, target, crypto);
     }
 
-    private void uploadTree(Path local, Target target) throws IOException {
+    private void uploadTree(Path local, Target target, Crypto crypto) throws IOException {
         if (!Files.isDirectory(local)) {
-            // When the type cannot be determined (null), Drive detects it on its side.
-            FileContent content = new FileContent(Files.probeContentType(local), local.toFile());
-            service.files().create(target.metadata(), content).execute();
+            if (crypto == null) {
+                // When the type cannot be determined (null), Drive detects it on its side.
+                FileContent content = new FileContent(Files.probeContentType(local), local.toFile());
+                service.files().create(target.metadata(), content).execute();
+                return;
+            }
+            // shortcut: the ciphertext is staged in a temporary file, which needs as much free space as the file itself; encrypt while uploading if that becomes a problem.
+            Path staged = Files.createTempFile("javadrive", Crypto.SUFFIX);
+            try {
+                try (InputStream in = Files.newInputStream(local); OutputStream out = Files.newOutputStream(staged)) {
+                    crypto.encrypt(in, out);
+                }
+                FileContent content = new FileContent("application/octet-stream", staged.toFile());
+                service.files().create(target.metadata(), content).execute();
+            } finally {
+                Files.delete(staged);
+            }
             return;
         }
         String folderId = createFolder(target);
@@ -116,7 +141,9 @@ final class DriveClient {
                     System.err.println("javadrive: skipping (not a regular file or directory): " + child);
                     continue;
                 }
-                uploadTree(child, new Target(folderId, child.getFileName().toString()));
+                String name = child.getFileName().toString();
+                boolean encrypt = crypto != null && !Files.isDirectory(child);
+                uploadTree(child, new Target(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto);
             }
         }
     }
@@ -124,14 +151,17 @@ final class DriveClient {
     /**
      * Downloads a file, or with {@code recursive} a folder and everything below it.
      * If {@code dst} is a directory, the copy is placed in it under its Drive name.
+     *
+     * @param crypto decrypts the files marked with {@link Crypto#SUFFIX} and drops the suffix from
+     *     their names; {@code null} downloads everything as is
      */
-    void download(String src, Path dst, boolean recursive) throws IOException {
+    void download(String src, Path dst, boolean recursive, Crypto crypto) throws IOException {
         File entry = resolve(src);
         requireRecursive(isFolder(entry), recursive, src);
-        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry)) : dst);
+        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry, crypto)) : dst, crypto);
     }
 
-    private void downloadTree(File entry, Path target) throws IOException {
+    private void downloadTree(File entry, Path target, Crypto crypto) throws IOException {
         if (isFolder(entry)) {
             // Like CREATE_NEW below, this fails on an existing path: downloads never merge into or overwrite anything.
             Files.createDirectory(target);
@@ -141,15 +171,22 @@ final class DriveClient {
                     System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
                     continue;
                 }
-                downloadTree(child, target.resolve(localName(child)));
+                downloadTree(child, target.resolve(localName(child, crypto)), crypto);
             }
             return;
         }
         // CREATE_NEW: never overwrite an existing file (fails with FileAlreadyExistsException instead).
         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
         try (out) {
-            service.files().get(entry.getId()).executeMediaAndDownloadTo(out);
-        } catch (IOException e) {
+            Drive.Files.Get get = service.files().get(entry.getId());
+            if (isEncrypted(entry, crypto)) {
+                try (InputStream in = get.executeMediaAsInputStream()) {
+                    crypto.decrypt(in, out);
+                }
+            } else {
+                get.executeMediaAndDownloadTo(out);
+            }
+        } catch (IOException | RuntimeException e) {
             // Remove the leftovers of a failed download, so they are not mistaken for a complete file.
             Files.deleteIfExists(target);
             throw e;
@@ -195,8 +232,15 @@ final class DriveClient {
      * The local file name for a Drive entry. Drive names may contain path separators,
      * which would otherwise let the download land outside the destination directory.
      */
-    private static String localName(File entry) {
-        return entry.getName().replace('/', '_').replace('\\', '_');
+    private static String localName(File entry, Crypto crypto) {
+        String name = entry.getName().replace('/', '_').replace('\\', '_');
+        return isEncrypted(entry, crypto) ? name.substring(0, name.length() - Crypto.SUFFIX.length()) : name;
+    }
+
+    /** Whether a download decrypts this entry: only when asked to, and only files marked as encrypted. */
+    private static boolean isEncrypted(File entry, Crypto crypto) {
+        String name = entry.getName();
+        return crypto != null && !isFolder(entry) && name.endsWith(Crypto.SUFFIX) && name.length() > Crypto.SUFFIX.length();
     }
 
     // ---- Path resolution ----

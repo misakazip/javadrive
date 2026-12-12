@@ -35,7 +35,8 @@ import picocli.CommandLine.ScopeType;
             "For cp, prefix paths on Drive with drive: to tell them from local paths:",
             "  javadrive cp report.pdf drive:/Documents/     upload",
             "  javadrive cp drive:/Documents/report.pdf .    download",
-            "  javadrive cp drive:/a.txt drive:/backup/      copy within Drive"
+            "  javadrive cp drive:/a.txt drive:/backup/      copy within Drive",
+            "With cp -e the passphrase is read from $" + Crypto.PASSPHRASE_VARIABLE + ", or asked for on the terminal."
         })
 public final class Main {
     private final HttpTransport transport = new NetHttpTransport();
@@ -108,15 +109,27 @@ public final class Main {
     @Command(description = "Copy: upload, download, or within Drive.")
     void cp(
             @Option(names = "-r", description = "Also copy folders, with their contents.") boolean recursive,
+            @Option(
+                            names = "-e",
+                            description = "Encrypt uploads with a passphrase (adds .enc to file names); decrypt .enc files on download.")
+                    boolean encrypt,
             @Parameters(paramLabel = "SOURCE") String src,
             @Parameters(paramLabel = "DEST") String dst)
             throws IOException {
         boolean fromDrive = src.startsWith(DriveClient.PREFIX);
         boolean toDrive = dst.startsWith(DriveClient.PREFIX);
-        if (fromDrive && toDrive) drive().copy(src, dst, recursive);
-        else if (toDrive) drive().upload(Path.of(src), dst, recursive);
-        else if (fromDrive) drive().download(src, Path.of(dst), recursive);
-        else throw new CliException("at least one of SOURCE and DEST must be a path on Drive, starting with drive:");
+        if (!fromDrive && !toDrive) {
+            throw new CliException("at least one of SOURCE and DEST must be a path on Drive, starting with drive:");
+        }
+        if (fromDrive && toDrive) {
+            if (encrypt) throw new CliException("-e only applies to uploads and downloads; a copy within Drive stays as it is");
+            drive().copy(src, dst, recursive);
+            return;
+        }
+        // Ask for the passphrase twice when encrypting: a typo would make the upload unreadable.
+        Crypto crypto = encrypt ? Crypto.fromUser(toDrive) : null;
+        if (toDrive) drive().upload(Path.of(src), dst, recursive, crypto);
+        else drive().download(src, Path.of(dst), recursive, crypto);
     }
 
     /** Builds an authenticated Drive client from the config and the stored token. */
