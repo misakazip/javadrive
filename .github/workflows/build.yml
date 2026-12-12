@@ -35,6 +35,7 @@ jobs:
         run: |
           java -jar target/javadrive --version
           java -jar target/javadrive init
+          java -jar target/javadrive generate-completion
 
       # The file is the same whichever OS built it, so publish it once.
       - if: matrix.os == 'ubuntu-latest'

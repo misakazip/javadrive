@@ -1,6 +1,7 @@
 package javadrive;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
@@ -20,7 +21,9 @@ class CryptoTest {
         for (int size : new int[] {0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK}) {
             byte[] content = new byte[size];
             Arrays.fill(content, (byte) 7);
-            assertArrayEquals(content, decrypt(crypto, encrypt(content)), "size " + size);
+            byte[] encrypted = encrypt(content);
+            assertEquals(Crypto.encryptedSize(size), encrypted.length, "size " + size);
+            assertArrayEquals(content, decrypt(crypto, encrypted), "size " + size);
         }
     }
 

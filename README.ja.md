@@ -13,6 +13,7 @@ javadrive を使うと、Google Drive 上のファイルを、Linux のコマン
 次のコマンドがあります。
 
 * auth: javadrive に Google Drive へのアクセスを許可する
+* generate-completion: zsh / bash 用のタブ補完スクリプトを出力する
 * cp: アップロード、ダウンロード、Google Drive 内でのコピー (暗号化もできる)
 * init: 設定ファイルのひな形を作る
 * ls: Google Drive 上のフォルダの中身を一覧する
@@ -45,6 +46,22 @@ javadrive を使うと、Google Drive 上のファイルを、Linux のコマン
 
 GitHub Actions の成果物 (`javadrive`) も同じファイルです。成果物は zip で配布される都合で実行権限が
 外れるので、直接実行する場合は展開後に `chmod +x javadrive` してください。
+
+### タブ補完
+
+zsh と bash で、コマンド、オプション、Google Drive 上のパスをタブで補完できます。補完スクリプトを一度ファイルに書き出し、
+`~/.zshrc` (または `~/.bashrc`) から読み込みます。
+
+```sh
+javadrive generate-completion > ~/.javadrive/completion
+echo 'source ~/.javadrive/completion' >> ~/.zshrc
+```
+
+javadrive を更新したら、ファイルを書き出し直してください。
+
+パスの補完では、入力済みのフォルダの中身を Google Drive に問い合わせるので、少し時間がかかります。
+`javadrive auth` が済んでいる必要があります。`cp` では、`drive:` で始まるものを Drive 上のパスとして
+補完し、それ以外はローカルのファイルとして補完します。
 
 ### リモートのマシンからの認証
 
@@ -93,8 +110,14 @@ javadrive cp drive:/a.txt drive:/backup/           # Google Drive 内でコピ�
 javadrive cp -r photos drive:/backup/              # フォルダごと
 ```
 
-アップロードやダウンロードの間は、進捗を 1 行で表示し、転送が終わると消します。出力先が端末でない
-場合は何も表示しません。
+アップロードやダウンロードの間は、進捗を 1 行で表示し、転送が終わると消します。`-r` の場合、
+サイズと割合は全ファイルの合計で、転送中のファイルが何番目かと、その名前を並べて表示します。
+
+```
+[3/120] photo.jpg  21.0 / 450.0 MB  4%
+```
+
+出力先が端末でない場合は何も表示しません。
 
 `-r` はどの向きでも使えます。既存のフォルダへのマージはしません。宛先に同名のエントリがあると
 `cp` は失敗します。

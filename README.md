@@ -14,6 +14,7 @@ that behave like their Linux counterparts.
 javadrive supports the following commands:
 
 * auth: authorize javadrive to access your Google Drive
+* generate-completion: print a tab completion script for zsh and bash
 * cp: upload, download, or copy within Google Drive, optionally with encryption
 * init: create a template configuration file
 * ls: list the contents of a folder on Google Drive
@@ -49,6 +50,22 @@ Java 21 or later to run, so it can be copied to any machine.
 
 The `javadrive` artifact built by GitHub Actions is the same file. Artifacts are delivered as a
 zip, which drops the executable bit; run `chmod +x javadrive` after unpacking to run it directly.
+
+### Tab completion
+
+javadrive can complete its commands, options and the paths on Google Drive in zsh and bash. Write the completion script to
+a file once, and load it from `~/.zshrc` (or `~/.bashrc`):
+
+```sh
+javadrive generate-completion > ~/.javadrive/completion
+echo 'source ~/.javadrive/completion' >> ~/.zshrc
+```
+
+Write the file again after updating javadrive.
+
+Completing a path asks Google Drive for the entries of the folder typed so far, so it takes a
+moment and needs `javadrive auth` to be done. For `cp`, paths are completed once they start with
+`drive:`; anything else is completed as a local file.
 
 ### Authorizing from a remote machine
 
@@ -99,8 +116,15 @@ javadrive cp drive:/a.txt drive:/backup/           # copy within Google Drive
 javadrive cp -r photos drive:/backup/              # a folder with its contents
 ```
 
-While a file is uploaded or downloaded, its progress is shown on one line, which is erased when
-the transfer ends. Nothing is shown when the output is not a terminal.
+While files are uploaded or downloaded, the progress is shown on one line, which is erased when
+the transfer ends. With `-r`, the sizes and the percentage cover all files together, next to
+the position and name of the file in transfer:
+
+```
+[3/120] photo.jpg  21.0 / 450.0 MB  4%
+```
+
+Nothing is shown when the output is not a terminal.
 
 `-r` works in every direction. An existing folder is never merged into: if the destination
 already has an entry of the same name, `cp` fails.

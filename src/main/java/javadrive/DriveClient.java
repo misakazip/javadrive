@@ -10,12 +10,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * A client that operates on Google Drive by path.
@@ -110,14 +114,30 @@ final class DriveClient {
         if (encrypt && !target.name().endsWith(Crypto.SUFFIX)) {
             throw new CliException("the name of an encrypted file must end in " + Crypto.SUFFIX + ": " + dst);
         }
-        uploadTree(local, target, crypto);
+        try (Progress progress = uploadProgress(local, crypto)) {
+            uploadTree(local, target, crypto, progress);
+        }
     }
 
-    private void uploadTree(Path local, Target target, Crypto crypto) throws IOException {
+    /** Measures what an upload is going to transfer: the same files that {@link #uploadTree} picks. */
+    private static Progress uploadProgress(Path local, Crypto crypto) throws IOException {
+        List<Path> files = List.of(local);
+        if (Files.isDirectory(local)) {
+            // toRealPath: the walk would not enter a starting directory that is a symbolic link.
+            try (Stream<Path> tree = Files.walk(local.toRealPath())) {
+                files = tree.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)).toList();
+            }
+        }
+        long total = 0;
+        for (Path file : files) total += crypto == null ? Files.size(file) : Crypto.encryptedSize(Files.size(file));
+        return new Progress(files.size(), total);
+    }
+
+    private void uploadTree(Path local, Target target, Crypto crypto, Progress progress) throws IOException {
         if (!Files.isDirectory(local)) {
             if (crypto == null) {
                 // When the type cannot be determined (null), Drive detects it on its side.
-                send(local, Files.probeContentType(local), target);
+                send(local, Files.probeContentType(local), target, progress);
                 return;
             }
             // shortcut: the ciphertext is staged in a temporary file, which needs as much free space as the file itself; encrypt while uploading if that becomes a problem.
@@ -126,7 +146,7 @@ final class DriveClient {
                 try (InputStream in = Files.newInputStream(local); OutputStream out = Files.newOutputStream(staged)) {
                     crypto.encrypt(in, out);
                 }
-                send(staged, "application/octet-stream", target);
+                send(staged, "application/octet-stream", target, progress);
             } finally {
                 Files.delete(staged);
             }
@@ -142,18 +162,18 @@ final class DriveClient {
                 }
                 String name = child.getFileName().toString();
                 boolean encrypt = crypto != null && !Files.isDirectory(child);
-                uploadTree(child, new Target(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto);
+                uploadTree(child, new Target(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto, progress);
             }
         }
     }
 
     /** Creates a file on Drive with the content of a local file. */
-    private void send(Path file, String type, Target target) throws IOException {
+    private void send(Path file, String type, Target target, Progress progress) throws IOException {
         long size = Files.size(file);
         // Buffered, so that the stream can go back for a retry. Otherwise the uploader would read
         // ahead through a buffer of its own, and the progress would advance in a few large steps.
         InputStream content = new BufferedInputStream(Files.newInputStream(file));
-        try (InputStream in = Progress.of(content, target.name(), size)) {
+        try (InputStream in = progress.wrap(content, target.name())) {
             service.files().create(target.metadata(), new InputStreamContent(type, in).setLength(size)).execute();
         }
     }
@@ -168,29 +188,41 @@ final class DriveClient {
     void download(String src, Path dst, boolean recursive, Crypto crypto) throws IOException {
         File entry = resolve(src);
         requireRecursive(isFolder(entry), recursive, src);
-        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry, crypto)) : dst, crypto);
+        // Create the directories first and collect the files, so that the total is known before the first transfer.
+        Map<Path, File> files = new LinkedHashMap<>();
+        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry, crypto)) : dst, crypto, files);
+        long total = 0;
+        for (File file : files.values()) total += file.getSize() == null ? 0 : file.getSize();
+        try (Progress progress = new Progress(files.size(), total)) {
+            for (Map.Entry<Path, File> file : files.entrySet()) fetch(file.getValue(), file.getKey(), crypto, progress);
+        }
     }
 
-    private void downloadTree(File entry, Path target, Crypto crypto) throws IOException {
-        if (isFolder(entry)) {
-            // Like CREATE_NEW below, this fails on an existing path: downloads never merge into or overwrite anything.
-            Files.createDirectory(target);
-            for (File child : children(entry.getId())) {
-                // Google Docs, Sheets etc. have no binary content to download; one of them should not abort the whole tree.
-                if (!isFolder(child) && child.getMimeType().startsWith(GOOGLE_TYPE_PREFIX)) {
-                    System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
-                    continue;
-                }
-                downloadTree(child, target.resolve(localName(child, crypto)), crypto);
-            }
+    /** Recreates the folders below {@code entry} locally, and adds the files to download to {@code files}. */
+    private void downloadTree(File entry, Path target, Crypto crypto, Map<Path, File> files) throws IOException {
+        if (!isFolder(entry)) {
+            files.put(target, entry);
             return;
         }
+        // Like CREATE_NEW in fetch, this fails on an existing path: downloads never merge into or overwrite anything.
+        Files.createDirectory(target);
+        for (File child : children(entry.getId())) {
+            // Google Docs, Sheets etc. have no binary content to download; one of them should not abort the whole tree.
+            if (!isFolder(child) && child.getMimeType().startsWith(GOOGLE_TYPE_PREFIX)) {
+                System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
+                continue;
+            }
+            downloadTree(child, target.resolve(localName(child, crypto)), crypto, files);
+        }
+    }
+
+    /** Downloads the content of one file. */
+    private void fetch(File entry, Path target, Crypto crypto, Progress progress) throws IOException {
         // CREATE_NEW: never overwrite an existing file (fails with FileAlreadyExistsException instead).
         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
         try (out) {
-            long size = entry.getSize() == null ? 0 : entry.getSize();
             InputStream content = service.files().get(entry.getId()).executeMediaAsInputStream();
-            try (InputStream in = Progress.of(content, entry.getName(), size)) {
+            try (InputStream in = progress.wrap(content, entry.getName())) {
                 if (isEncrypted(entry, crypto)) crypto.decrypt(in, out);
                 else in.transferTo(out);
             }

@@ -75,6 +75,12 @@ final class Crypto {
         return new Crypto(passphrase);
     }
 
+    /** The size of the encrypted form of a file: the header, the content, and one tag per chunk. */
+    static long encryptedSize(long size) {
+        long chunks = Math.max(1, (size + CHUNK_BYTES - 1) / CHUNK_BYTES);
+        return MAGIC.length + SALT_BYTES + PREFIX_BYTES + size + chunks * TAG_BYTES;
+    }
+
     void encrypt(InputStream in, OutputStream out) throws IOException {
         byte[] prefix = randomBytes(PREFIX_BYTES);
         out.write(MAGIC);

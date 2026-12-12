@@ -7,14 +7,18 @@ import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.List;
+import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.ScopeType;
+import picocli.CommandLine.Spec;
 
 /**
  * Entry point of the {@code javadrive} command, with one method per subcommand.
@@ -41,6 +45,10 @@ import picocli.CommandLine.ScopeType;
 public final class Main {
     private final HttpTransport transport = new NetHttpTransport();
 
+    /** The command line as picocli sees it, to generate the completion script from. */
+    @Spec
+    private CommandSpec spec;
+
     private Main() {}
 
     public static void main(String[] args) {
@@ -64,6 +72,15 @@ public final class Main {
     void auth() throws IOException {
         Auth.login(Config.load(), transport);
         System.out.println("Authentication succeeded.");
+    }
+
+    @Command(name = "generate-completion", description = "Print a tab completion script for zsh and bash.")
+    void generateCompletion() throws IOException {
+        // picocli knows the commands and options; our own part adds the paths on Drive.
+        System.out.print(AutoComplete.bash("javadrive", spec.commandLine()));
+        try (InputStream drivePaths = Main.class.getResourceAsStream("completion.sh")) {
+            drivePaths.transferTo(System.out);
+        }
     }
 
     @Command(description = "List a folder.")
