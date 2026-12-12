@@ -6,6 +6,7 @@ import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -25,6 +26,9 @@ final class DriveClient {
     static final String PREFIX = "drive:";
 
     private static final String FOLDER_TYPE = "application/vnd.google-apps.folder";
+
+    /** MIME type prefix shared by folders and Google's own document formats (Docs, Sheets, ...). */
+    private static final String GOOGLE_TYPE_PREFIX = "application/vnd.google-apps.";
 
     /** The metadata fields this class needs. */
     private static final String FIELDS = "id, name, mimeType, size, modifiedTime, parents";
@@ -55,8 +59,7 @@ final class DriveClient {
     }
 
     void mkdir(String path) throws IOException {
-        Target target = destination(path, null);
-        service.files().create(target.metadata().setMimeType(FOLDER_TYPE)).execute();
+        createFolder(destination(path, null));
     }
 
     /** Moves or renames: into {@code dst} if it is an existing folder, otherwise to the name {@code dst}. */
@@ -83,24 +86,65 @@ final class DriveClient {
         service.files().update(entry.getId(), new File().setTrashed(true)).execute();
     }
 
-    /** Uploads a local file. */
-    void upload(Path local, String dst) throws IOException {
-        if (!Files.isRegularFile(local)) throw new CliException("not a regular file: " + local);
-        Target target = destination(dst, local.getFileName().toString());
-        // When the type cannot be determined (null), Drive detects it on its side.
-        FileContent content = new FileContent(Files.probeContentType(local), local.toFile());
-        service.files().create(target.metadata(), content).execute();
+    /** Uploads a local file, or with {@code recursive} a directory and everything below it. */
+    void upload(Path local, String dst, boolean recursive) throws IOException {
+        if (!Files.isDirectory(local) && !Files.isRegularFile(local)) {
+            throw new CliException("no such file or directory: " + local);
+        }
+        requireRecursive(Files.isDirectory(local), recursive, local);
+        // Normalize first, so that "." and "dir/" yield the directory's actual name.
+        String name = local.toAbsolutePath().normalize().getFileName().toString();
+        uploadTree(local, destination(dst, name));
     }
 
-    /** Downloads a file. If {@code dst} is a directory, the file is saved in it under its Drive name. */
-    void download(String src, Path dst) throws IOException {
-        File file = requireFile(src);
-        // Drive names may contain '/', which would otherwise let the file land outside the destination directory.
-        Path target = Files.isDirectory(dst) ? dst.resolve(file.getName().replace('/', '_')) : dst;
+    private void uploadTree(Path local, Target target) throws IOException {
+        if (!Files.isDirectory(local)) {
+            // When the type cannot be determined (null), Drive detects it on its side.
+            FileContent content = new FileContent(Files.probeContentType(local), local.toFile());
+            service.files().create(target.metadata(), content).execute();
+            return;
+        }
+        String folderId = createFolder(target);
+        try (DirectoryStream<Path> children = Files.newDirectoryStream(local)) {
+            for (Path child : children) {
+                // Drive has no symbolic links, and following them could recurse forever on a cycle.
+                if (Files.isSymbolicLink(child) || !(Files.isDirectory(child) || Files.isRegularFile(child))) {
+                    System.err.println("javadrive: skipping (not a regular file or directory): " + child);
+                    continue;
+                }
+                uploadTree(child, new Target(folderId, child.getFileName().toString()));
+            }
+        }
+    }
+
+    /**
+     * Downloads a file, or with {@code recursive} a folder and everything below it.
+     * If {@code dst} is a directory, the copy is placed in it under its Drive name.
+     */
+    void download(String src, Path dst, boolean recursive) throws IOException {
+        File entry = resolve(src);
+        requireRecursive(isFolder(entry), recursive, src);
+        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry)) : dst);
+    }
+
+    private void downloadTree(File entry, Path target) throws IOException {
+        if (isFolder(entry)) {
+            // Like CREATE_NEW below, this fails on an existing path: downloads never merge into or overwrite anything.
+            Files.createDirectory(target);
+            for (File child : children(entry.getId())) {
+                // Google Docs, Sheets etc. have no binary content to download; one of them should not abort the whole tree.
+                if (!isFolder(child) && child.getMimeType().startsWith(GOOGLE_TYPE_PREFIX)) {
+                    System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
+                    continue;
+                }
+                downloadTree(child, target.resolve(localName(child)));
+            }
+            return;
+        }
         // CREATE_NEW: never overwrite an existing file (fails with FileAlreadyExistsException instead).
         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
         try (out) {
-            service.files().get(file.getId()).executeMediaAndDownloadTo(out);
+            service.files().get(entry.getId()).executeMediaAndDownloadTo(out);
         } catch (IOException e) {
             // Remove the leftovers of a failed download, so they are not mistaken for a complete file.
             Files.deleteIfExists(target);
@@ -108,11 +152,47 @@ final class DriveClient {
         }
     }
 
-    /** Duplicates a file within Drive. */
-    void copy(String src, String dst) throws IOException {
-        File file = requireFile(src);
-        Target target = destination(dst, file.getName());
-        service.files().copy(file.getId(), target.metadata()).execute();
+    /** Duplicates a file within Drive, or with {@code recursive} a folder and everything below it. */
+    void copy(String src, String dst, boolean recursive) throws IOException {
+        File entry = resolve(src);
+        requireRecursive(isFolder(entry), recursive, src);
+        copyTree(entry, destination(dst, entry.getName()), null);
+    }
+
+    /** @param copyRootId the ID of the topmost folder created by this copy, or {@code null} before it exists */
+    private void copyTree(File entry, Target target, String copyRootId) throws IOException {
+        if (!isFolder(entry)) {
+            service.files().copy(entry.getId(), target.metadata()).execute();
+            return;
+        }
+        // Drive cannot copy folders, so recreate the folder and copy its entries one by one.
+        String folderId = createFolder(target);
+        if (copyRootId == null) copyRootId = folderId;
+        for (File child : children(entry.getId())) {
+            // When a folder is copied into itself, the copy shows up among the entries to copy;
+            // copying it too would never end.
+            if (child.getId().equals(copyRootId)) continue;
+            copyTree(child, new Target(folderId, child.getName()), copyRootId);
+        }
+    }
+
+    /** Creates a folder and returns its ID. */
+    private String createFolder(Target target) throws IOException {
+        return service.files().create(target.metadata().setMimeType(FOLDER_TYPE)).setFields("id").execute().getId();
+    }
+
+    private static void requireRecursive(boolean isFolder, boolean recursive, Object path) {
+        if (isFolder && !recursive) {
+            throw new CliException("is a folder (use -r to copy it with its contents): " + path);
+        }
+    }
+
+    /**
+     * The local file name for a Drive entry. Drive names may contain path separators,
+     * which would otherwise let the download land outside the destination directory.
+     */
+    private static String localName(File entry) {
+        return entry.getName().replace('/', '_').replace('\\', '_');
     }
 
     // ---- Path resolution ----
@@ -120,12 +200,6 @@ final class DriveClient {
     /** Returns the existing entry a path points to, or fails if there is none. */
     private File resolve(String path) throws IOException {
         return walk(segments(path));
-    }
-
-    private File requireFile(String path) throws IOException {
-        File entry = resolve(path);
-        if (isFolder(entry)) throw new CliException("cannot copy a folder: " + path);
-        return entry;
     }
 
     /**

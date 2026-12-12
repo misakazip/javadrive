@@ -105,13 +105,16 @@ public final class Main {
     }
 
     @Command(description = "Copy: upload, download, or within Drive.")
-    void cp(@Parameters(paramLabel = "SOURCE") String src, @Parameters(paramLabel = "DEST") String dst)
+    void cp(
+            @Option(names = "-r", description = "Also copy folders, with their contents.") boolean recursive,
+            @Parameters(paramLabel = "SOURCE") String src,
+            @Parameters(paramLabel = "DEST") String dst)
             throws IOException {
         boolean fromDrive = src.startsWith(DriveClient.PREFIX);
         boolean toDrive = dst.startsWith(DriveClient.PREFIX);
-        if (fromDrive && toDrive) drive().copy(src, dst);
-        else if (toDrive) drive().upload(Path.of(src), dst);
-        else if (fromDrive) drive().download(src, Path.of(dst));
+        if (fromDrive && toDrive) drive().copy(src, dst, recursive);
+        else if (toDrive) drive().upload(Path.of(src), dst, recursive);
+        else if (fromDrive) drive().download(src, Path.of(dst), recursive);
         else throw new CliException("at least one of SOURCE and DEST must be a path on Drive, starting with drive:");
     }
 

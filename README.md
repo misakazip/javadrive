@@ -52,6 +52,7 @@ javadrive rm /Documents/b.txt                      # ゴミ箱へ移動 (フォ�
 javadrive cp report.pdf drive:/Documents/          # アップロード
 javadrive cp drive:/Documents/report.pdf .         # ダウンロード
 javadrive cp drive:/a.txt drive:/backup/           # Drive 内でコピー
+javadrive cp -r photos drive:/backup/              # フォルダごと (-r はどの向きでも使える)
 ```
 
 - 成功時は何も表示しません。失敗時は終了コード 1 (引数の誤りは 2) を返します。
@@ -79,7 +80,7 @@ Linux / macOS では、どちらも本人だけが読める権限で作成され
 ## 制限
 
 - Google ドキュメント / スプレッドシートなどはダウンロードできません (エクスポート未対応)。
-- フォルダごとの `cp` (`-r`) は未対応です。
+- `cp -r` でのダウンロードでは、Google ドキュメント類を警告を出して飛ばします。アップロードではシンボリックリンクを飛ばします。
 - 同じフォルダに同名のエントリが複数ある場合は、最初の 1 件を対象にします。
 
 ## ライセンス

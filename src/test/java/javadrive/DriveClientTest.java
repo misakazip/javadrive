@@ -14,10 +14,15 @@ import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Checks that path resolution leads to the right Drive API requests.
@@ -34,12 +39,18 @@ class DriveClientTest {
     private static final String FOLDER = "application/vnd.google-apps.folder";
     private static final Pattern QUERY = Pattern.compile("(?:name = '(.*)' and )?'(.*)' in parents and trashed = false");
 
-    private final List<File> entries = List.of(
+    private final List<File> entries = new ArrayList<>(List.of(
             entry("DOCS", "docs", FOLDER, "ROOT"),
             entry("B", "b.txt", "text/plain", "DOCS"),
-            entry("A", "a.txt", "text/plain", "ROOT"));
+            entry("A", "a.txt", "text/plain", "ROOT")));
 
-    /** URL and body of the last modifying request (POST / PATCH) that was sent. */
+    /** Every modifying request (POST / PATCH) that was sent, as "METHOD path". */
+    private final List<String> writes = new ArrayList<>();
+
+    /** How many entries the fake has created; their IDs are NEW1, NEW2, ... */
+    private int createdCount;
+
+    /** URL and body of the last of them. */
     private GenericUrl writeUrl;
     private File writeBody;
 
@@ -90,7 +101,48 @@ class DriveClientTest {
         assertThrows(CliException.class, () -> drive.move("/a.txt", "/docs/b.txt"), "existing file");
         assertThrows(CliException.class, () -> drive.move("/docs/b.txt", "/docs"), "same name inside the folder");
         assertThrows(CliException.class, () -> drive.move("/a.txt", "/none/"), "missing folder");
-        assertThrows(CliException.class, () -> drive.copy("/docs", "/copy"), "copying a folder");
+        assertThrows(CliException.class, () -> drive.copy("/docs", "/copy", false), "copying a folder without -r");
+    }
+
+    @Test
+    void recursiveCopyRecreatesFolderAndCopiesItsEntries() throws IOException {
+        drive.copy("/docs", "/copy", true);
+        assertEquals(List.of("POST /drive/v3/files", "POST /drive/v3/files/B/copy"), writes);
+        assertEquals("b.txt", writeBody.getName());
+        assertEquals(List.of("NEW1"), writeBody.getParents(), "copied into the newly created folder");
+    }
+
+    @Test
+    void recursiveCopyIntoItselfDoesNotCopyTheCopy() throws IOException {
+        drive.mkdir("/docs/sub");
+        writes.clear();
+
+        // The copy lands in /docs/sub/docs, which the walk over /docs reaches again through sub.
+        drive.copy("/docs", "/docs/sub/", true);
+        assertEquals(
+                List.of("POST /drive/v3/files", "POST /drive/v3/files/B/copy", "POST /drive/v3/files"),
+                writes,
+                "docs, b.txt and sub are each copied once, and the new copy inside sub is left alone");
+    }
+
+    @Test
+    void recursiveUploadRecreatesDirectories(@TempDir Path tmp) throws IOException {
+        Files.createDirectories(tmp.resolve("top/sub"));
+        assertThrows(CliException.class, () -> drive.upload(tmp.resolve("top"), "drive:/docs/", false));
+
+        drive.upload(tmp.resolve("top"), "drive:/docs/", true);
+        assertEquals(List.of("POST /drive/v3/files", "POST /drive/v3/files"), writes);
+        assertEquals("sub", writeBody.getName());
+        assertEquals(List.of("NEW1"), writeBody.getParents(), "created inside the uploaded top folder");
+    }
+
+    @Test
+    void recursiveDownloadRecreatesFolders(@TempDir Path tmp) throws IOException {
+        assertThrows(CliException.class, () -> drive.download("drive:/docs", tmp, false));
+
+        drive.download("drive:/docs", tmp, true);
+        assertEquals("content", Files.readString(tmp.resolve("docs/b.txt")));
+        assertThrows(FileAlreadyExistsException.class, () -> drive.download("drive:/docs", tmp, true), "never merges");
     }
 
     @Test
@@ -124,10 +176,17 @@ class DriveClientTest {
 
         private String respond(String method, GenericUrl url, String body) throws IOException {
             if (!method.equals("GET")) {
+                writes.add(method + " " + url.getRawPath());
                 writeUrl = url;
                 writeBody = Auth.JSON.fromString(body, File.class);
-                return "{}";
+                File created = new File().setId("NEW" + ++createdCount);
+                // Newly created folders show up in later listings, as they do on the real Drive.
+                if (FOLDER.equals(writeBody.getMimeType())) {
+                    entries.add(entry(created.getId(), writeBody.getName(), FOLDER, writeBody.getParents().get(0)));
+                }
+                return Auth.JSON.toString(created);
             }
+            if ("media".equals(url.getFirst("alt"))) return "content";
             if (url.getRawPath().endsWith("/files/root")) {
                 return Auth.JSON.toString(new File().setId("ROOT").setMimeType(FOLDER));
             }
