@@ -1,9 +1,10 @@
 package javadrive;
 
-import com.google.api.client.http.FileContent;
+import com.google.api.client.http.InputStreamContent;
 import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -116,8 +117,7 @@ final class DriveClient {
         if (!Files.isDirectory(local)) {
             if (crypto == null) {
                 // When the type cannot be determined (null), Drive detects it on its side.
-                FileContent content = new FileContent(Files.probeContentType(local), local.toFile());
-                service.files().create(target.metadata(), content).execute();
+                send(local, Files.probeContentType(local), target);
                 return;
             }
             // shortcut: the ciphertext is staged in a temporary file, which needs as much free space as the file itself; encrypt while uploading if that becomes a problem.
@@ -126,8 +126,7 @@ final class DriveClient {
                 try (InputStream in = Files.newInputStream(local); OutputStream out = Files.newOutputStream(staged)) {
                     crypto.encrypt(in, out);
                 }
-                FileContent content = new FileContent("application/octet-stream", staged.toFile());
-                service.files().create(target.metadata(), content).execute();
+                send(staged, "application/octet-stream", target);
             } finally {
                 Files.delete(staged);
             }
@@ -145,6 +144,17 @@ final class DriveClient {
                 boolean encrypt = crypto != null && !Files.isDirectory(child);
                 uploadTree(child, new Target(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto);
             }
+        }
+    }
+
+    /** Creates a file on Drive with the content of a local file. */
+    private void send(Path file, String type, Target target) throws IOException {
+        long size = Files.size(file);
+        // Buffered, so that the stream can go back for a retry. Otherwise the uploader would read
+        // ahead through a buffer of its own, and the progress would advance in a few large steps.
+        InputStream content = new BufferedInputStream(Files.newInputStream(file));
+        try (InputStream in = Progress.of(content, target.name(), size)) {
+            service.files().create(target.metadata(), new InputStreamContent(type, in).setLength(size)).execute();
         }
     }
 
@@ -178,13 +188,11 @@ final class DriveClient {
         // CREATE_NEW: never overwrite an existing file (fails with FileAlreadyExistsException instead).
         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
         try (out) {
-            Drive.Files.Get get = service.files().get(entry.getId());
-            if (isEncrypted(entry, crypto)) {
-                try (InputStream in = get.executeMediaAsInputStream()) {
-                    crypto.decrypt(in, out);
-                }
-            } else {
-                get.executeMediaAndDownloadTo(out);
+            long size = entry.getSize() == null ? 0 : entry.getSize();
+            InputStream content = service.files().get(entry.getId()).executeMediaAsInputStream();
+            try (InputStream in = Progress.of(content, entry.getName(), size)) {
+                if (isEncrypted(entry, crypto)) crypto.decrypt(in, out);
+                else in.transferTo(out);
             }
         } catch (IOException | RuntimeException e) {
             // Remove the leftovers of a failed download, so they are not mistaken for a complete file.

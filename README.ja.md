@@ -93,6 +93,9 @@ javadrive cp drive:/a.txt drive:/backup/           # Google Drive 内でコピ�
 javadrive cp -r photos drive:/backup/              # フォルダごと
 ```
 
+アップロードやダウンロードの間は、進捗を 1 行で表示し、転送が終わると消します。出力先が端末でない
+場合は何も表示しません。
+
 `-r` はどの向きでも使えます。既存のフォルダへのマージはしません。宛先に同名のエントリがあると
 `cp` は失敗します。
 
@@ -152,6 +155,7 @@ Linux / macOS では、どちらも本人だけが読める権限で作成され
 | `Config.java` | `~/.javadrive/config` の作成と読み込み |
 | `Auth.java` | OAuth 2.0 のログインとトークンの保存 |
 | `Crypto.java` | ファイルの中身の暗号化と復号 |
+| `Progress.java` | アップロードとダウンロードの進捗表示 |
 | `DriveClient.java` | パスを ID に解決し、Drive API ([公式クライアント](https://github.com/googleapis/google-api-java-client-services)) を呼ぶ |
 
 ## ライセンス

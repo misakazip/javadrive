@@ -99,6 +99,9 @@ javadrive cp drive:/a.txt drive:/backup/           # copy within Google Drive
 javadrive cp -r photos drive:/backup/              # a folder with its contents
 ```
 
+While a file is uploaded or downloaded, its progress is shown on one line, which is erased when
+the transfer ends. Nothing is shown when the output is not a terminal.
+
 `-r` works in every direction. An existing folder is never merged into: if the destination
 already has an entry of the same name, `cp` fails.
 
@@ -160,6 +163,7 @@ On Linux and macOS, both are created so that only you can read them.
 | `Config.java` | Creates and reads `~/.javadrive/config` |
 | `Auth.java` | OAuth 2.0 login and token storage |
 | `Crypto.java` | Encryption and decryption of file contents |
+| `Progress.java` | Progress display of uploads and downloads |
 | `DriveClient.java` | Resolves paths to IDs and calls the Drive API ([official client](https://github.com/googleapis/google-api-java-client-services)) |
 
 ## License
