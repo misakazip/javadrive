@@ -95,13 +95,14 @@ public final class Main {
         drive().move(src, dst);
     }
 
-    @Command(description = "Move to the trash.")
+    @Command(description = "Move to the trash, or delete permanently with -f.")
     void rm(
-            @Option(names = "-r", description = "Also trash folders, with their contents.") boolean recursive,
+            @Option(names = "-r", description = "Also remove folders, with their contents.") boolean recursive,
+            @Option(names = "-f", description = "Delete permanently instead of moving to the trash.") boolean force,
             @Parameters(paramLabel = "PATH", arity = "1..*") List<String> paths)
             throws IOException {
         DriveClient drive = drive();
-        for (String path : paths) drive.trash(path, recursive);
+        for (String path : paths) drive.remove(path, recursive, force);
     }
 
     @Command(description = "Copy: upload, download, or within Drive.")

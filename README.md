@@ -47,6 +47,7 @@ javadrive mkdir /Documents/2026
 javadrive mv /Documents/a.txt /Documents/2026/     # 移動
 javadrive mv /Documents/a.txt /Documents/b.txt     # 名前変更
 javadrive rm /Documents/b.txt                      # ゴミ箱へ移動 (フォルダには -r)
+javadrive rm -f /Documents/b.txt                   # ゴミ箱を経由せず完全に削除 (復元不可)
 
 # cp は Drive 側のパスに drive: を付ける (scp と同じ要領)
 javadrive cp report.pdf drive:/Documents/          # アップロード
@@ -56,7 +57,7 @@ javadrive cp -r photos drive:/backup/              # フォルダごと (-r は�
 ```
 
 - 成功時は何も表示しません。失敗時は終了コード 1 (引数の誤りは 2) を返します。
-- `rm` は完全な削除ではなくゴミ箱への移動です (30 日以内なら Drive の画面から復元可能)。
+- `rm` は完全な削除ではなくゴミ箱への移動です (30 日以内なら Drive の画面から復元可能)。`rm -f` は完全に削除し、復元できません。
 - 既存のファイルは上書きしません。
 
 ## 保存されるファイル

@@ -77,13 +77,17 @@ final class DriveClient {
         update.execute();
     }
 
-    /** Moves to the trash. Not a permanent deletion: it can be restored from the Drive UI within 30 days. */
-    void trash(String path, boolean recursive) throws IOException {
+    /**
+     * Moves to the trash, from where it can be restored in the Drive UI within 30 days. With
+     * {@code permanent} it is deleted right away instead and cannot be restored.
+     */
+    void remove(String path, boolean recursive, boolean permanent) throws IOException {
         File entry = resolve(path);
         if (isFolder(entry) && !recursive) {
-            throw new CliException("is a folder (use -r to trash it with its contents): " + path);
+            throw new CliException("is a folder (use -r to remove it with its contents): " + path);
         }
-        service.files().update(entry.getId(), new File().setTrashed(true)).execute();
+        if (permanent) service.files().delete(entry.getId()).execute();
+        else service.files().update(entry.getId(), new File().setTrashed(true)).execute();
     }
 
     /** Uploads a local file, or with {@code recursive} a directory and everything below it. */

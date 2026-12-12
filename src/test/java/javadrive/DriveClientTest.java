@@ -44,7 +44,7 @@ class DriveClientTest {
             entry("B", "b.txt", "text/plain", "DOCS"),
             entry("A", "a.txt", "text/plain", "ROOT")));
 
-    /** Every modifying request (POST / PATCH) that was sent, as "METHOD path". */
+    /** Every modifying request (POST / PATCH / DELETE) that was sent, as "METHOD path". */
     private final List<String> writes = new ArrayList<>();
 
     /** How many entries the fake has created; their IDs are NEW1, NEW2, ... */
@@ -146,14 +146,21 @@ class DriveClientTest {
     }
 
     @Test
-    void trashRequiresRecursiveFlagForFolders() throws IOException {
-        drive.trash("/a.txt", false);
+    void removeTrashesAndRequiresRecursiveFlagForFolders() throws IOException {
+        drive.remove("/a.txt", false, false);
         assertEquals("/drive/v3/files/A", writeUrl.getRawPath());
         assertEquals(true, writeBody.getTrashed());
 
-        assertThrows(CliException.class, () -> drive.trash("/docs", false));
-        drive.trash("/docs", true);
+        assertThrows(CliException.class, () -> drive.remove("/docs", false, false));
+        drive.remove("/docs", true, false);
         assertEquals("/drive/v3/files/DOCS", writeUrl.getRawPath());
+    }
+
+    @Test
+    void permanentRemoveDeletesInsteadOfTrashing() throws IOException {
+        drive.remove("/a.txt", false, true);
+        assertThrows(CliException.class, () -> drive.remove("/docs", false, true));
+        assertEquals(List.of("DELETE /drive/v3/files/A"), writes);
     }
 
     private static File entry(String id, String name, String mimeType, String parent) {
@@ -177,6 +184,7 @@ class DriveClientTest {
         private String respond(String method, GenericUrl url, String body) throws IOException {
             if (!method.equals("GET")) {
                 writes.add(method + " " + url.getRawPath());
+                if (method.equals("DELETE")) return "";
                 writeUrl = url;
                 writeBody = Auth.JSON.fromString(body, File.class);
                 File created = new File().setId("NEW" + ++createdCount);
