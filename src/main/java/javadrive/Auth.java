@@ -103,6 +103,8 @@ final class Auth {
                     .set("code_verifier", verifier)
                     .execute();
             flow.createAndStoreCredential(token, USER);
+            // The token store only restricts its directory; the file itself is created with default permissions.
+            Config.protect(Config.TOKEN_FILE);
             System.out.println();
         } finally {
             server.stop(0);
