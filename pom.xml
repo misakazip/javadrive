@@ -79,6 +79,10 @@
               <transformers>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                   <mainClass>javadrive.Main</mainClass>
+                  <!-- The only place the version is written; the version option of javadrive reads it from here. -->
+                  <manifestEntries>
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                 <!-- Several dependencies ship a NOTICE file under the same name; keep all of them, merged into one. -->

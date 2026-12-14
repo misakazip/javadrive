@@ -11,6 +11,7 @@ import java.util.List;
 import picocli.AutoComplete;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.IVersionProvider;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
@@ -24,7 +25,7 @@ import picocli.CommandLine.Spec;
  */
 @Command(
         name = "javadrive",
-        version = "javadrive 1.0.0",
+        versionProvider = Main.Version.class,
         mixinStandardHelpOptions = true,
         // Let the subcommands inherit the settings above, so that --help works on them too.
         scope = ScopeType.INHERIT,
@@ -40,6 +41,14 @@ import picocli.CommandLine.Spec;
             "With cp -e the passphrase is read from $" + Crypto.PASSPHRASE_VARIABLE + ", or asked for on the terminal."
         })
 public final class Main {
+    /** Reads the version that the build wrote into the jar's manifest from pom.xml. */
+    static final class Version implements IVersionProvider {
+        @Override
+        public String[] getVersion() {
+            return new String[] {"javadrive " + Main.class.getPackage().getImplementationVersion()};
+        }
+    }
+
     private final HttpTransport transport = new NetHttpTransport();
 
     // INHERIT: accepted by every subcommand, as in `javadrive rm -v`.
