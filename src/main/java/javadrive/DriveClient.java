@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -177,7 +178,7 @@ final class DriveClient {
                 // Drive has no symbolic links, and following them could recurse forever on a cycle.
                 if (Files.isSymbolicLink(child) || !(Files.isDirectory(child) || Files.isRegularFile(child))) {
                     progress.erase();
-                    System.err.println("javadrive: skipping (not a regular file or directory): " + child);
+                    System.err.println(Terminal.printable("javadrive: skipping (not a regular file or directory): " + child));
                     continue;
                 }
                 String name = child.getFileName().toString();
@@ -237,7 +238,8 @@ final class DriveClient {
         for (File child : children(download.entry().getId())) {
             // Google Docs, Sheets etc. have no binary content to download; one of them should not abort the whole tree.
             if (!isFolder(child) && child.getMimeType().startsWith(GOOGLE_TYPE_PREFIX)) {
-                System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
+                System.err.println(
+                        Terminal.printable("javadrive: skipping (Google document, cannot be downloaded): " + child.getName()));
                 continue;
             }
             String path = download.path() + "/" + child.getName();
@@ -298,7 +300,7 @@ final class DriveClient {
         if (log == null) return;
         // The progress line would otherwise run into the message.
         if (progress != null) progress.erase();
-        log.accept(message);
+        log.accept(Terminal.printable(message));
     }
 
     private static void requireRecursive(boolean isFolder, boolean recursive, Object path) {
@@ -313,7 +315,18 @@ final class DriveClient {
      */
     private static String localName(File entry, Crypto crypto) {
         String name = entry.getName().replace('/', '_').replace('\\', '_');
-        return isEncrypted(entry, crypto) ? name.substring(0, name.length() - Crypto.SUFFIX.length()) : name;
+        if (isEncrypted(entry, crypto)) name = name.substring(0, name.length() - Crypto.SUFFIX.length());
+        // What is left must be one plain name to the local file system as well. On Windows, for
+        // example, "D:x" addresses another drive and "x:y" a hidden stream of the file x.
+        boolean plain;
+        try {
+            Path path = Path.of(name);
+            plain = path.getRoot() == null && path.getNameCount() == 1 && !name.equals(".") && !name.equals("..");
+        } catch (InvalidPathException e) {
+            plain = false;
+        }
+        if (!plain) throw new CliException("cannot be used as a file name on this system; rename it on Drive: " + entry.getName());
+        return name;
     }
 
     /** Whether a download decrypts this entry: only when asked to, and only files marked as encrypted. */

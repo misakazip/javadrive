@@ -85,7 +85,7 @@ final class Progress implements AutoCloseable {
         long now = System.nanoTime();
         if (now - lastShown < INTERVAL_NANOS) return;
         lastShown = now;
-        String line = line(file, files, name, done, total);
+        String line = line(file, files, Terminal.printable(name), done, total);
         // Pad with spaces to erase what is left of a longer previous line.
         System.err.print("\r" + line + " ".repeat(Math.max(0, shownLength - line.length())));
         shownLength = Math.max(shownLength, line.length());

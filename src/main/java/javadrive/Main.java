@@ -92,6 +92,8 @@ public final class Main {
             throws IOException {
         for (File file : drive().list(path)) {
             String name = file.getName() + (DriveClient.isFolder(file) ? "/" : "");
+            // Like ls: exact names for a program reading the output, safe ones for a terminal.
+            if (System.console() != null) name = Terminal.printable(name);
             if (longFormat) {
                 System.out.printf("%12s  %s  %s%n",
                         file.getSize() == null ? "-" : file.getSize(), // folders and Google Docs have no size

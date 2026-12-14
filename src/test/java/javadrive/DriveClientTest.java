@@ -198,6 +198,19 @@ class DriveClientTest {
     }
 
     @Test
+    void namesFromDriveCannotLeaveTheDestinationOrControlTheTerminal(@TempDir Path tmp) throws IOException {
+        entries.add(entry("ESC", "red\u001b[31m", FOLDER, "ROOT"));
+        drive.download("drive:/red\u001b[31m", tmp, true, null);
+        assertEquals(List.of("drive:/red?[31m -> " + tmp.resolve("red?[31m")), log, "control characters are not printed");
+
+        entries.add(entry("UP", "..", "text/plain", "DOCS"));
+        assertThrows(CliException.class, () -> drive.download("drive:/docs", tmp, true, null));
+        entries.add(entry("UPENC", "...enc", "text/plain", "ROOT"));
+        Crypto crypto = new Crypto("secret".toCharArray());
+        assertThrows(CliException.class, () -> drive.download("drive:/...enc", tmp, false, crypto), "\"..\" once decrypted");
+    }
+
+    @Test
     void removeTrashesAndRequiresRecursiveFlagForFolders() throws IOException {
         drive.remove("/a.txt", false, false);
         assertEquals("/drive/v3/files/A", writeUrl.getRawPath());
