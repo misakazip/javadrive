@@ -199,9 +199,9 @@ class DriveClientTest {
 
     @Test
     void namesFromDriveCannotLeaveTheDestinationOrControlTheTerminal(@TempDir Path tmp) throws IOException {
-        entries.add(entry("ESC", "red\u001b[31m", FOLDER, "ROOT"));
-        drive.download("drive:/red\u001b[31m", tmp, true, null);
-        assertEquals(List.of("drive:/red?[31m -> " + tmp.resolve("red?[31m")), log, "control characters are not printed");
+        // Only on Drive: not every system accepts control characters in local file names.
+        drive.mkdir("/docs/red\u001b[31m");
+        assertEquals(List.of("created folder /docs/red?[31m"), log, "control characters are not printed");
 
         entries.add(entry("UP", "..", "text/plain", "DOCS"));
         assertThrows(CliException.class, () -> drive.download("drive:/docs", tmp, true, null));
