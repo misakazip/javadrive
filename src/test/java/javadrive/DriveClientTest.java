@@ -59,8 +59,11 @@ class DriveClientTest {
     /** The content of every file: what downloads return, replaced by the content of the last upload. */
     private byte[] media = "content".getBytes();
 
+    /** The lines that the client reports, as printed with -v. */
+    private final List<String> log = new ArrayList<>();
+
     private final DriveClient drive = new DriveClient(
-            new Drive.Builder(new FakeDrive(), Auth.JSON, null).setApplicationName("test").build());
+            new Drive.Builder(new FakeDrive(), Auth.JSON, null).setApplicationName("test").build(), log::add);
 
     @Test
     void listReturnsDirectChildren() throws IOException {
@@ -170,6 +173,28 @@ class DriveClientTest {
         Crypto wrong = new Crypto("other".toCharArray());
         assertThrows(CliException.class, () -> drive.download("drive:/docs/plain.txt.enc", failed, false, wrong));
         assertFalse(Files.exists(failed), "no partial file is left behind");
+    }
+
+    @Test
+    void reportsEachCompletedStep(@TempDir Path tmp) throws IOException {
+        drive.copy("drive:/docs", "/copy", true);
+        drive.mkdir("/docs/new/");
+        drive.move("/a.txt", "drive:/docs/");
+        drive.remove("/a.txt", false, false);
+        drive.remove("/a.txt", false, true);
+        drive.download("drive:/docs/b.txt", tmp, false, null);
+        drive.upload(tmp.resolve("b.txt"), "drive:/", false, null);
+        assertEquals(
+                List.of(
+                        "drive:/docs -> drive:/copy",
+                        "drive:/docs/b.txt -> drive:/copy/b.txt",
+                        "created folder /docs/new",
+                        "/a.txt -> /docs/a.txt",
+                        "trashed /a.txt",
+                        "deleted /a.txt",
+                        "drive:/docs/b.txt -> " + tmp.resolve("b.txt"),
+                        tmp.resolve("b.txt") + " -> drive:/b.txt"),
+                log);
     }
 
     @Test

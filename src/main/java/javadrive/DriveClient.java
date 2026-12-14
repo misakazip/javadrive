@@ -15,10 +15,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
@@ -39,17 +38,30 @@ final class DriveClient {
     /** The metadata fields this class needs. */
     private static final String FIELDS = "id, name, mimeType, size, modifiedTime, parents";
 
-    /** Where an entry is about to be created: the parent folder's ID and the name inside it. */
-    private record Target(String parentId, String name) {
+    /**
+     * Where an entry is about to be created: the parent folder's ID and the name inside it.
+     *
+     * @param path the full path of the new entry, for messages
+     */
+    private record Target(String parentId, String name, String path) {
         File metadata() {
             return new File().setName(name).setParents(List.of(parentId));
+        }
+
+        /** The target for an entry inside the folder that was created at this target. */
+        Target child(String folderId, String childName) {
+            return new Target(folderId, childName, path + "/" + childName);
         }
     }
 
     private final Drive service;
 
-    DriveClient(Drive service) {
+    /** Receives one line per completed step (for {@code -v}); {@code null} to report nothing. */
+    private final Consumer<String> log;
+
+    DriveClient(Drive service, Consumer<String> log) {
         this.service = service;
+        this.log = log;
     }
 
     static boolean isFolder(File file) {
@@ -65,7 +77,9 @@ final class DriveClient {
     }
 
     void mkdir(String path) throws IOException {
-        createFolder(destination(path, null));
+        Target target = destination(path, null);
+        createFolder(target);
+        report("created folder " + target.path(), null);
     }
 
     /** Moves or renames: into {@code dst} if it is an existing folder, otherwise to the name {@code dst}. */
@@ -81,6 +95,7 @@ final class DriveClient {
             if (!parents.isEmpty()) update.setRemoveParents(String.join(",", parents));
         }
         update.execute();
+        report(display(src) + " -> " + target.path(), null);
     }
 
     /**
@@ -94,6 +109,7 @@ final class DriveClient {
         }
         if (permanent) service.files().delete(entry.getId()).execute();
         else service.files().update(entry.getId(), new File().setTrashed(true)).execute();
+        report((permanent ? "deleted " : "trashed ") + display(path), null);
     }
 
     /**
@@ -138,6 +154,7 @@ final class DriveClient {
             if (crypto == null) {
                 // When the type cannot be determined (null), Drive detects it on its side.
                 send(local, Files.probeContentType(local), target, progress);
+                report(local + " -> " + PREFIX + target.path(), progress);
                 return;
             }
             // shortcut: the ciphertext is staged in a temporary file, which needs as much free space as the file itself; encrypt while uploading if that becomes a problem.
@@ -150,19 +167,22 @@ final class DriveClient {
             } finally {
                 Files.delete(staged);
             }
+            report(local + " -> " + PREFIX + target.path(), progress);
             return;
         }
         String folderId = createFolder(target);
+        report(local + " -> " + PREFIX + target.path(), progress);
         try (DirectoryStream<Path> children = Files.newDirectoryStream(local)) {
             for (Path child : children) {
                 // Drive has no symbolic links, and following them could recurse forever on a cycle.
                 if (Files.isSymbolicLink(child) || !(Files.isDirectory(child) || Files.isRegularFile(child))) {
+                    progress.erase();
                     System.err.println("javadrive: skipping (not a regular file or directory): " + child);
                     continue;
                 }
                 String name = child.getFileName().toString();
                 boolean encrypt = crypto != null && !Files.isDirectory(child);
-                uploadTree(child, new Target(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto, progress);
+                uploadTree(child, target.child(folderId, encrypt ? name + Crypto.SUFFIX : name), crypto, progress);
             }
         }
     }
@@ -189,30 +209,39 @@ final class DriveClient {
         File entry = resolve(src);
         requireRecursive(isFolder(entry), recursive, src);
         // Create the directories first and collect the files, so that the total is known before the first transfer.
-        Map<Path, File> files = new LinkedHashMap<>();
-        downloadTree(entry, Files.isDirectory(dst) ? dst.resolve(localName(entry, crypto)) : dst, crypto, files);
+        List<Download> files = new ArrayList<>();
+        Path target = Files.isDirectory(dst) ? dst.resolve(localName(entry, crypto)) : dst;
+        downloadTree(new Download(entry, display(src), target), crypto, files);
         long total = 0;
-        for (File file : files.values()) total += file.getSize() == null ? 0 : file.getSize();
+        for (Download file : files) total += file.entry().getSize() == null ? 0 : file.entry().getSize();
         try (Progress progress = new Progress(files.size(), total)) {
-            for (Map.Entry<Path, File> file : files.entrySet()) fetch(file.getValue(), file.getKey(), crypto, progress);
+            for (Download file : files) {
+                fetch(file.entry(), file.target(), crypto, progress);
+                report(PREFIX + file.path() + " -> " + file.target(), progress);
+            }
         }
     }
 
-    /** Recreates the folders below {@code entry} locally, and adds the files to download to {@code files}. */
-    private void downloadTree(File entry, Path target, Crypto crypto, Map<Path, File> files) throws IOException {
-        if (!isFolder(entry)) {
-            files.put(target, entry);
+    /** An entry to download: its path on Drive (for messages) and the local path to create. */
+    private record Download(File entry, String path, Path target) {}
+
+    /** Recreates the folders at and below {@code download} locally, and adds the files to download to {@code files}. */
+    private void downloadTree(Download download, Crypto crypto, List<Download> files) throws IOException {
+        if (!isFolder(download.entry())) {
+            files.add(download);
             return;
         }
         // Like CREATE_NEW in fetch, this fails on an existing path: downloads never merge into or overwrite anything.
-        Files.createDirectory(target);
-        for (File child : children(entry.getId())) {
+        Files.createDirectory(download.target());
+        report(PREFIX + download.path() + " -> " + download.target(), null);
+        for (File child : children(download.entry().getId())) {
             // Google Docs, Sheets etc. have no binary content to download; one of them should not abort the whole tree.
             if (!isFolder(child) && child.getMimeType().startsWith(GOOGLE_TYPE_PREFIX)) {
                 System.err.println("javadrive: skipping (Google document, cannot be downloaded): " + child.getName());
                 continue;
             }
-            downloadTree(child, target.resolve(localName(child, crypto)), crypto, files);
+            String path = download.path() + "/" + child.getName();
+            downloadTree(new Download(child, path, download.target().resolve(localName(child, crypto))), crypto, files);
         }
     }
 
@@ -237,29 +266,39 @@ final class DriveClient {
     void copy(String src, String dst, boolean recursive) throws IOException {
         File entry = resolve(src);
         requireRecursive(isFolder(entry), recursive, src);
-        copyTree(entry, destination(dst, entry.getName()), null);
+        copyTree(entry, display(src), destination(dst, entry.getName()), null);
     }
 
     /** @param copyRootId the ID of the topmost folder created by this copy, or {@code null} before it exists */
-    private void copyTree(File entry, Target target, String copyRootId) throws IOException {
+    private void copyTree(File entry, String path, Target target, String copyRootId) throws IOException {
         if (!isFolder(entry)) {
             service.files().copy(entry.getId(), target.metadata()).execute();
+            report(PREFIX + path + " -> " + PREFIX + target.path(), null);
             return;
         }
         // Drive cannot copy folders, so recreate the folder and copy its entries one by one.
         String folderId = createFolder(target);
+        report(PREFIX + path + " -> " + PREFIX + target.path(), null);
         if (copyRootId == null) copyRootId = folderId;
         for (File child : children(entry.getId())) {
             // When a folder is copied into itself, the copy shows up among the entries to copy;
             // copying it too would never end.
             if (child.getId().equals(copyRootId)) continue;
-            copyTree(child, new Target(folderId, child.getName()), copyRootId);
+            copyTree(child, path + "/" + child.getName(), target.child(folderId, child.getName()), copyRootId);
         }
     }
 
     /** Creates a folder and returns its ID. */
     private String createFolder(Target target) throws IOException {
         return service.files().create(target.metadata().setMimeType(FOLDER_TYPE)).setFields("id").execute().getId();
+    }
+
+    /** Reports a completed step when running verbosely. */
+    private void report(String message, Progress progress) {
+        if (log == null) return;
+        // The progress line would otherwise run into the message.
+        if (progress != null) progress.erase();
+        log.accept(message);
     }
 
     private static void requireRecursive(boolean isFolder, boolean recursive, Object path) {
@@ -312,7 +351,7 @@ final class DriveClient {
             if (existing.isEmpty()) {
                 // A trailing '/' means a folder was intended, so do not take it as a new name.
                 if (path.endsWith("/") && fallbackName != null) throw notFound(segments);
-                return new Target(folder.getId(), segments.getLast());
+                return new Target(folder.getId(), segments.getLast(), display(path));
             }
             folder = existing.get();
         }
@@ -321,7 +360,7 @@ final class DriveClient {
         if (find(folder.getId(), fallbackName).isPresent()) {
             throw new CliException("already exists: " + fallbackName + " in " + path);
         }
-        return new Target(folder.getId(), fallbackName);
+        return new Target(folder.getId(), fallbackName, display(path + "/" + fallbackName));
     }
 
     /** Follows the names one by one, starting from the top of My Drive. */
@@ -366,6 +405,11 @@ final class DriveClient {
     private static List<String> segments(String path) {
         String bare = path.startsWith(PREFIX) ? path.substring(PREFIX.length()) : path;
         return Arrays.stream(bare.split("/")).filter(name -> !name.isEmpty()).toList();
+    }
+
+    /** The path in its plain form, as shown in messages: {@code drive:Documents//a.txt} is {@code /Documents/a.txt}. */
+    private static String display(String path) {
+        return "/" + String.join("/", segments(path));
     }
 
     /** Search queries delimit string literals with ', so \ and ' inside a value must be escaped. */

@@ -1,14 +1,11 @@
 package javadrive;
 
-import com.google.api.client.auth.oauth2.TokenResponseException;
-import com.google.api.client.googleapis.json.GoogleJsonResponseException;
 import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.services.drive.Drive;
 import com.google.api.services.drive.model.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.List;
 import picocli.AutoComplete;
@@ -45,6 +42,10 @@ import picocli.CommandLine.Spec;
 public final class Main {
     private final HttpTransport transport = new NetHttpTransport();
 
+    // INHERIT: accepted by every subcommand, as in `javadrive rm -v`.
+    @Option(names = {"-v", "--verbose"}, scope = ScopeType.INHERIT, description = "Print what is being done, and the stack trace of errors.")
+    private boolean verbose;
+
     /** The command line as picocli sees it, to generate the completion script from. */
     @Spec
     private CommandSpec spec;
@@ -52,9 +53,10 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) {
-        System.exit(new CommandLine(new Main())
+        Main main = new Main();
+        System.exit(new CommandLine(main)
                 .setExecutionExceptionHandler((e, commandLine, parseResult) -> {
-                    commandLine.getErr().println("javadrive: " + describe(e));
+                    CliException.print(e, commandLine.getErr(), main.verbose);
                     return 1;
                 })
                 .execute(args));
@@ -154,20 +156,6 @@ public final class Main {
         Drive service = new Drive.Builder(transport, Auth.JSON, Auth.credential(Config.load(), transport))
                 .setApplicationName("javadrive")
                 .build();
-        return new DriveClient(service);
-    }
-
-    /** Turns an exception into one line that tells the user what to do next. */
-    private static String describe(Exception e) {
-        return switch (e) {
-            case CliException cli -> cli.getMessage();
-            case GoogleJsonResponseException api when api.getDetails() != null ->
-                    "Drive API error (HTTP %d): %s".formatted(api.getStatusCode(), api.getDetails().getMessage());
-            case TokenResponseException token ->
-                    "could not obtain a token; run `javadrive auth` again: " + token.getMessage();
-            case FileAlreadyExistsException exists -> "already exists: " + exists.getFile();
-            // For unexpected failures, include the exception type so the cause can be identified.
-            default -> e.toString();
-        };
+        return new DriveClient(service, verbose ? System.out::println : null);
     }
 }

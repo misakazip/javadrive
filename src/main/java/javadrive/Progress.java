@@ -70,9 +70,13 @@ final class Progress implements AutoCloseable {
         };
     }
 
-    /** Erases the line. */
     @Override
     public void close() {
+        erase();
+    }
+
+    /** Erases the line, to make room for other output; the next update draws it again. */
+    void erase() {
         if (shownLength > 0) System.err.print("\r" + " ".repeat(shownLength) + "\r");
         shownLength = 0;
     }
