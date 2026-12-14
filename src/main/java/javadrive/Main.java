@@ -85,7 +85,7 @@ public final class Main {
 
     @Command(description = "List a folder.")
     void ls(
-            @Option(names = "-l", description = "Also show size and modification time (UTC).") boolean longFormat,
+            @Option(names = {"-l", "--long"}, description = "Also show size and modification time (UTC).") boolean longFormat,
             @Parameters(paramLabel = "PATH", arity = "0..1", defaultValue = "/") String path)
             throws IOException {
         for (File file : drive().list(path)) {
@@ -115,8 +115,8 @@ public final class Main {
 
     @Command(description = "Move to the trash, or delete permanently with -f.")
     void rm(
-            @Option(names = "-r", description = "Also remove folders, with their contents.") boolean recursive,
-            @Option(names = "-f", description = "Delete permanently instead of moving to the trash.") boolean force,
+            @Option(names = {"-r", "--recursive"}, description = "Also remove folders, with their contents.") boolean recursive,
+            @Option(names = {"-f", "--force"}, description = "Delete permanently instead of moving to the trash.") boolean force,
             @Parameters(paramLabel = "PATH", arity = "1..*") List<String> paths)
             throws IOException {
         DriveClient drive = drive();
@@ -125,9 +125,9 @@ public final class Main {
 
     @Command(description = "Copy: upload, download, or within Drive.")
     void cp(
-            @Option(names = "-r", description = "Also copy folders, with their contents.") boolean recursive,
+            @Option(names = {"-r", "--recursive"}, description = "Also copy folders, with their contents.") boolean recursive,
             @Option(
-                            names = "-e",
+                            names = {"-e", "--encrypt"},
                             description = "Encrypt uploads with a passphrase (adds .enc to file names); decrypt .enc files on download.")
                     boolean encrypt,
             @Parameters(paramLabel = "SOURCE") String src,

@@ -81,6 +81,9 @@ The URL that `javadrive auth` prints can be opened in a browser on any machine.
 
 Paths on Google Drive are absolute, with My Drive as `/`.
 
+Every option also has a long form: `-l` is `--long`, `-r` is `--recursive`, `-f` is `--force`
+and `-e` is `--encrypt`.
+
 Commands print nothing when they succeed. The exit status is 1 when a command fails and 2 when
 its arguments are wrong. Existing files are never overwritten.
 
