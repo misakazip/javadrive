@@ -2,6 +2,7 @@ package javadrive;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
@@ -35,6 +36,14 @@ class CryptoTest {
     }
 
     @Test
+    void everyFileGetsItsOwnKey() throws IOException {
+        // Equal content, same run: with a shared key and nonce the encrypted chunks would be equal too.
+        byte[] first = encrypt("content".getBytes());
+        byte[] second = encrypt("content".getBytes());
+        assertFalse(Arrays.equals(first, 36, first.length, second, 36, second.length));
+    }
+
+    @Test
     void rejectsModifiedOrCutOffFiles() throws IOException {
         byte[] encrypted = encrypt(new byte[2 * CHUNK + 5]);
 
@@ -43,7 +52,7 @@ class CryptoTest {
         assertThrows(CliException.class, () -> decrypt(crypto, flipped));
 
         // Cut exactly after the first chunk, so that what is left looks like a complete shorter file.
-        byte[] cutOff = Arrays.copyOf(encrypted, 4 + 16 + 7 + CHUNK + 16);
+        byte[] cutOff = Arrays.copyOf(encrypted, 4 + 16 + 16 + CHUNK + 16);
         assertThrows(CliException.class, () -> decrypt(crypto, cutOff));
 
         assertThrows(CliException.class, () -> decrypt(crypto, "plain text".getBytes()), "not encrypted at all");
